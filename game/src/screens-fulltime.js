@@ -1,12 +1,16 @@
 // Bromo Derby — the full-time screen: the final score, the winner, the match
-// statistics and the invitation to play again.
+// statistics and the invitation to play again. In the free-kick challenge it
+// shows the points instead of a match score, and in every mode it shows the
+// season record underneath the statistics card.
 import { TEAMS, VIEW } from './config.js';
 import { possessionPercent } from './stats.js';
 import { scoreLine, winnerText } from './scoreboard.js';
 import { roundRect } from './hud.js';
+import { seasonSummary } from './season-stats.js';
 
 /** Draw the full-time screen over the darkened pitch. */
 export function drawFullTime(ctx, world) {
+  const freekick = world.mode === 'freekick' && world.freekick;
   ctx.save();
   ctx.fillStyle = 'rgba(8, 12, 20, 0.78)';
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
@@ -15,15 +19,25 @@ export function drawFullTime(ctx, world) {
 
   ctx.font = '900 64px system-ui, sans-serif';
   ctx.fillStyle = '#ffd23e';
-  ctx.fillText('FULL TIME', VIEW.width / 2, 130);
+  ctx.fillText(freekick ? 'FREE-KICK CHALLENGE' : 'FULL TIME', VIEW.width / 2, 130);
 
   ctx.font = '900 58px system-ui, sans-serif';
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(scoreLine(world), VIEW.width / 2, 205);
+  ctx.fillText(
+    freekick ? `${world.freekick.points} POIN` : scoreLine(world),
+    VIEW.width / 2,
+    205,
+  );
 
   ctx.font = 'bold 26px system-ui, sans-serif';
   ctx.fillStyle = world.winner === -1 ? '#ffffff' : TEAMS[world.winner].colour;
-  ctx.fillText(winnerText(world), VIEW.width / 2, 258);
+  ctx.fillText(
+    freekick
+      ? `5 percobaan · sudut atas 15 poin · sudut bawah 10 poin · hasil terakhir: ${world.freekick.lastResult || '—'}`
+      : winnerText(world),
+    VIEW.width / 2,
+    258,
+  );
 
   // Statistics card.
   const cardW = 620;
@@ -62,6 +76,14 @@ export function drawFullTime(ctx, world) {
   ctx.fillText('LAVA FC', cardX + 90, cardY + 30);
   ctx.fillStyle = TEAMS[1].colour;
   ctx.fillText('KAWAH FC', cardX + cardW - 90, cardY + 30);
+
+  // The season record, when the player has one.
+  const season = seasonSummary(world.season);
+  if (season) {
+    ctx.font = 'bold 16px system-ui, sans-serif';
+    ctx.fillStyle = '#ffd23e';
+    ctx.fillText(season, VIEW.width / 2, 540);
+  }
 
   const pulse = 0.65 + Math.sin(world.time * 4) * 0.35;
   ctx.globalAlpha = pulse;

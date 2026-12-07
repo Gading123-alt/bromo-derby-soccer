@@ -16,12 +16,24 @@ import { playBounce, playCheer, playGoalCheer, playKick, playPass, playSave, pla
 import { addCommentary } from './commentary.js';
 import { recordGoal, recordPass, recordPossession, recordSave, recordShot } from './stats.js';
 import { spawnGoalBurst } from './particles.js';
+import { stadiumById } from './stadiums.js';
+import { createWeather, updateWeather, weatherBallFriction } from './weather.js';
+import { advanceCup, createCup, cupMatchSetup, cupRoundLabel } from './tournament.js';
+import { createFreeKick, setupFreeKickAttempt, stepFreeKick } from './setpiece.js';
+import { applyChipShot, armChipShot, trySkillMove, updateSkillTimers } from './skillmoves.js';
+import { createReplay, recordReplayFrame, startReplay, stepReplay } from './replay.js';
+import { applyFormation } from './formations.js';
+import { loadSeasonStats, recordSeasonResult } from './season-stats.js';
+import { CUP_LINES, GOAL_LINES, RAIN_LINES, pickLine } from './commentary-lines.js';
+import { playChant } from './chants.js';
 
 export const SCREEN_MENU = 'menu';
 export const SCREEN_PLAY = 'play';
 export const SCREEN_GOAL = 'goal';
 export const SCREEN_PAUSE = 'pause';
 export const SCREEN_FULLTIME = 'fulltime';
+export const SCREEN_MODES = 'modes';
+export const SCREEN_CUP = 'cup';
 
 /** A fresh match world, ready for the menu screen. */
 export function createWorld(seed = 20261207) {
@@ -51,6 +63,20 @@ export function createWorld(seed = 20261207) {
     stats: { shots: [0, 0], passes: [0, 0], possession: [0, 0], saves: [0, 0] },
     winner: -1,
     kickoffTeam: 0,
+    // Polish (v2): modes, stadiums, cup, free kicks, replay, season.
+    mode: 'quick', // 'quick' | 'cup' | 'freekick'
+    menuModeIndex: 0, // the mode highlighted on the mode-select screen
+    stadium: stadiumById('bromo-day'),
+    weather: createWeather(stadiumById('bromo-day')),
+    formationId: '2-1',
+    cup: null, // the Derby Cup bracket, only in cup mode
+    cupBoost: 0, // AI speed boost for the cup final
+    freekick: null, // the challenge state, only in freekick mode
+    replay: createReplay(), // the last eight seconds, for instant replay
+    season: loadSeasonStats(), // wins and goals across matches
+    skillCooldowns: { stepover: 0, roulette: 0 },
+    chipArmed: false, // V while charging: the next shot is a chip
+    matchSeconds: MATCH_SECONDS,
     onShot(team, power) {
       recordShot(world, team);
     },
@@ -62,10 +88,34 @@ export function createWorld(seed = 20261207) {
   return world;
 }
 
-/** Start a fresh 90-second match from the menu. */
-export function startMatch(world) {
+/**
+ * Start a fresh match in the chosen mode. `options` may name the mode, the
+ * stadium and the formation (from the mode-select screen); without them the
+ * world keeps whatever it already holds. A cup match takes its setup — the
+ * stadium, the length and the AI boost — from the cup's current round.
+ */
+export function startMatch(world, options = {}) {
+  const mode = options.mode || world.mode || 'quick';
+  world.mode = mode;
+  if (options.stadiumId) world.stadium = stadiumById(options.stadiumId);
+  if (options.formationId) world.formationId = options.formationId;
+  world.weather = createWeather(world.stadium);
+  world.matchSeconds = MATCH_SECONDS;
+  world.cupBoost = 0;
+  world.chipArmed = false;
+  world.skillCooldowns = { stepover: 0, roulette: 0 };
+  world.replay = createReplay();
+  if (mode === 'cup') {
+    if (!world.cup || world.cup.champion || world.cup.out) world.cup = createCup();
+    const setup = cupMatchSetup(world.cup);
+    world.stadium = stadiumById(setup.stadiumId);
+    world.weather = createWeather(world.stadium);
+    world.matchSeconds = setup.matchSeconds;
+    world.cupBoost = setup.aiBoost;
+  }
+
   world.screen = SCREEN_PLAY;
-  world.clock = MATCH_SECONDS;
+  world.clock = world.matchSeconds;
   world.score = [0, 0];
   world.stats = { shots: [0, 0], passes: [0, 0], possession: [0, 0], saves: [0, 0] };
   world.winner = -1;
@@ -73,15 +123,34 @@ export function startMatch(world) {
   world.message = '';
   world.messageTimer = 0;
   world.particles.length = 0;
+  world.commentary.length = 0;
   resetSquad(world.players);
+  applyFormation(world, world.formationId);
+
+  if (mode === 'freekick') {
+    // The challenge sets its own scene: shooter, wall and keeper.
+    world.freekick = createFreeKick();
+    setupFreeKickAttempt(world);
+    playWhistle('single');
+    addCommentary(world, 'Tantangan tendangan bebas! Lima percobaan, kejar poin terbanyak.');
+    showMessage(world, 'FREE-KICK CHALLENGE', '#ffd23e', 1.6);
+    return;
+  }
+
   world.ball = makeBall();
   world.ball.owner = fieldPlayers(world.players, 0)[0];
   attachBallToOwner(world.ball, world.ball.owner);
   world.active = pickActivePlayer(world.players, world.ball);
   setActivePlayer(world.players, world.active);
   playWhistle('single');
-  addCommentary(world, 'Kick-off! Lava FC memulai pertandingan.');
-  showMessage(world, 'KICK-OFF!', '#ffd23e', 1.4);
+  if (mode === 'cup') {
+    addCommentary(world, `${cupRoundLabel(world.cup)} Derby Cup! Lava FC memulai pertandingan.`);
+    showMessage(world, `${cupRoundLabel(world.cup)}!`, '#ffd23e', 1.4);
+  } else {
+    addCommentary(world, 'Kick-off! Lava FC memulai pertandingan.');
+    showMessage(world, 'KICK-OFF!', '#ffd23e', 1.4);
+  }
+  if (world.stadium.rain) addCommentary(world, pickLine(world.random, RAIN_LINES));
 }
 
 /** Put the ball back at the centre after a goal; the conceding team kicks off. */
@@ -114,11 +183,13 @@ export function onGoal(world, teamId) {
   world.screen = SCREEN_GOAL;
   world.goalTimer = GOAL_PAUSE_SECONDS;
   world.crowdExcite = 1;
+  world.replay.ready = true; // the last eight seconds can now be replayed (R)
   spawnGoalBurst(world.particles, world.ball.x, world.ball.y, TEAMS[teamId].colour);
   playGoalCheer();
+  playChant(teamId);
   playWhistle('double');
   showMessage(world, 'GOOOL!', TEAMS[teamId].colour, GOAL_PAUSE_SECONDS);
-  addCommentary(world, `GOOOL! ${TEAMS[teamId].name} mencetak gol! Skor ${world.score[0]}-${world.score[1]}.`);
+  addCommentary(world, pickLine(world.random, GOAL_LINES));
 }
 
 /** The full-time whistle: decide the winner and open the final screen. */
@@ -128,6 +199,30 @@ export function endMatch(world) {
   playWhistle('fulltime');
   playCheer();
   addCommentary(world, world.winner === -1 ? 'Pertandingan berakhir imbang!' : `${TEAMS[world.winner].name} memenangkan Bromo Derby!`);
+
+  // The season record counts quick matches and cup rounds, never free kicks.
+  if (world.mode !== 'freekick') {
+    const result = world.winner === -1 ? 'draw' : world.winner === 0 ? 'win' : 'loss';
+    recordSeasonResult(world.season, result, world.score[0], world.score[1]);
+  }
+  // The cup moves on: a semifinal win opens the cup screen with the final
+  // ahead, a final win opens it with the trophy.
+  if (world.mode === 'cup' && world.cup) {
+    const outcome = advanceCup(world);
+    if (outcome === 'final') {
+      world.screen = SCREEN_CUP;
+      addCommentary(world, pickLine(world.random, CUP_LINES));
+    } else if (outcome === 'champion') {
+      world.screen = SCREEN_CUP;
+      playChant(0);
+      addCommentary(world, 'LAVA FC JUARA DERBY CUP!');
+    }
+  }
+}
+
+/** Open the instant replay of the goal just scored (R during the celebration). */
+export function openReplay(world) {
+  return startReplay(world);
 }
 
 /** Pick the teammate best aligned with the mouse for a pass. */
@@ -157,6 +252,8 @@ export function stepWorld(world, input, dt) {
   if (world.messageTimer > 0) world.messageTimer -= dt;
   if (world.crowdExcite > 0) world.crowdExcite = Math.max(0, world.crowdExcite - dt * 0.25);
   updateParticles(world, dt);
+  updateWeather(world.weather, dt);
+  updateSkillTimers(world, dt);
 
   if (world.screen === SCREEN_MENU) {
     idleMenuScene(world, dt);
@@ -164,11 +261,26 @@ export function stepWorld(world, input, dt) {
   }
   if (world.screen === SCREEN_FULLTIME) return;
   if (world.screen === SCREEN_PAUSE) return;
+  if (world.screen === SCREEN_MODES || world.screen === SCREEN_CUP) return;
+
+  // The replay records every live frame, so a goal can be watched back.
+  recordReplayFrame(world);
 
   if (world.screen === SCREEN_GOAL) {
+    if (world.replay.playing) {
+      // The clip plays at half speed; the kick-off waits for it.
+      stepReplay(world, dt);
+      return;
+    }
     world.goalTimer -= dt;
     stepBallOnly(world, dt);
     if (world.goalTimer <= 0) kickoffAfterGoal(world);
+    return;
+  }
+
+  // The free-kick challenge runs its own step (no clock, no kick-offs).
+  if (world.mode === 'freekick') {
+    if (stepFreeKick(world, input, dt) === 'finished') endMatch(world);
     return;
   }
 
@@ -191,7 +303,9 @@ export function stepWorld(world, input, dt) {
   // --- the user's player: move, sprint, charge and release a shot, or pass.
   const move = input.moveVector();
   const wantSprint = input.sprinting();
-  const speed = PLAYER.walkSpeed * (updateStamina(active, wantSprint, dt) && wantSprint ? PLAYER.sprintSpeed / PLAYER.walkSpeed : 1);
+  // A roulette spin carries the carrier faster while it lasts.
+  const rouletteBoost = active.rouletteTimer > 0 ? 1.35 : 1;
+  const speed = PLAYER.walkSpeed * rouletteBoost * (updateStamina(active, wantSprint, dt) && wantSprint ? PLAYER.sprintSpeed / PLAYER.walkSpeed : 1);
   active.vx += move.x * PLAYER.accel * dt;
   active.vy += move.y * PLAYER.accel * dt;
   const activeSpeed = Math.hypot(active.vx, active.vy);
@@ -212,6 +326,11 @@ export function stepWorld(world, input, dt) {
       if (input.shootingReleased() || world.charge >= 1) {
         const power = Math.max(0.15, world.charge);
         shootBall(ball, ball.x, ball.y, input.mouse.x, input.mouse.y, power, { x: input.mouse.x, y: input.mouse.y });
+        if (world.chipArmed) {
+          applyChipShot(ball);
+          showMessage(world, 'CHIP SHOT!', '#7fe3ff', 1.0);
+          world.chipArmed = false;
+        }
         ball.lastTouchTeam = 0;
         playKick(power);
         recordShot(world, 0);
@@ -221,6 +340,10 @@ export function stepWorld(world, input, dt) {
         active.kickCooldown = 0.3;
       }
     }
+    // Skill moves: Q step-over, E roulette, V arms a chip shot while charging.
+    if (input.pressed('KeyQ')) trySkillMove(world, 'stepover');
+    if (input.pressed('KeyE')) trySkillMove(world, 'roulette');
+    if (input.pressed('KeyV')) armChipShot(world);
     if (input.pressed('KeyZ', 'KeyC') && active.kickCooldown <= 0) {
       const target = bestPassTarget(world, active);
       if (target) {
@@ -243,8 +366,10 @@ export function stepWorld(world, input, dt) {
     let velocity;
     if (player.role === 'gk') velocity = decideGoalkeeper(player, world, dt);
     else velocity = decideFieldPlayer(player, world, dt);
-    player.vx = velocity.x;
-    player.vy = velocity.y;
+    // The cup final's Kawah FC plays faster (see cupMatchSetup).
+    const boost = player.team === 1 ? 1 + world.cupBoost : 1;
+    player.vx = velocity.x * boost;
+    player.vy = velocity.y * boost;
     if (player.kickCooldown > 0) player.kickCooldown -= dt;
     player.runPhase += Math.hypot(player.vx, player.vy) * dt * 0.04;
   }
@@ -259,7 +384,8 @@ export function stepWorld(world, input, dt) {
     if (ball.saveCooldown > 0) ball.saveCooldown -= dt;
     steerCurveWithMouse(ball, input.mouse);
     applyAftertouch(ball, dt);
-    const event = stepBall(ball, dt);
+    // Rain makes the pitch slick: the ball keeps more of its speed.
+    const event = stepBall(ball, dt, weatherBallFriction(world.stadium));
     if (ball.bounced) {
       playBounce(Math.min(1, Math.hypot(ball.vx, ball.vy) / 700));
       ball.bounced = false;
@@ -350,6 +476,7 @@ function tryTackles(world, dt) {
   const ball = world.ball;
   if (!ball.owner) return;
   const carrier = ball.owner;
+  if (carrier.rouletteTimer > 0) return; // spinning through the tackle
   for (const player of world.players) {
     if (player.team === carrier.team || player.role === 'gk') continue;
     const d = distance(player.x, player.y, ball.x, ball.y);
@@ -403,7 +530,7 @@ function stepBallOnly(world, dt) {
   const ball = world.ball;
   if (!ball.owner) {
     applyAftertouch(ball, dt);
-    stepBall(ball, dt);
+    stepBall(ball, dt, weatherBallFriction(world.stadium));
     updateBallTrail(ball, dt);
   }
 }

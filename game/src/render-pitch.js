@@ -4,11 +4,18 @@ import { GOAL, PITCH, STRIPES, VIEW } from './config.js';
 
 /** Paint the whole backdrop: dusk sky, Mount Bromo, and the crowd stands. */
 export function drawBackdrop(ctx, world) {
-  // Dusk sky over the volcano.
+  // Dusk sky over the volcano — or a cold night sky at Stadion Kawah.
+  const night = world.stadium && world.stadium.night;
   const sky = ctx.createLinearGradient(0, 0, 0, PITCH.top);
-  sky.addColorStop(0, '#1c2b4a');
-  sky.addColorStop(0.55, '#4a3a5e');
-  sky.addColorStop(1, '#8a4a3c');
+  if (night) {
+    sky.addColorStop(0, '#0a1226');
+    sky.addColorStop(0.55, '#16223e');
+    sky.addColorStop(1, '#233656');
+  } else {
+    sky.addColorStop(0, '#1c2b4a');
+    sky.addColorStop(0.55, '#4a3a5e');
+    sky.addColorStop(1, '#8a4a3c');
+  }
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, VIEW.width, PITCH.top + 30);
 

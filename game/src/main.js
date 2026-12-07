@@ -4,8 +4,9 @@ import { VIEW } from './config.js';
 import { ensureAudio, playClick, toggleMute } from './audio.js';
 import { attachInput, input } from './input.js';
 import {
-  SCREEN_FULLTIME, SCREEN_GOAL, SCREEN_MENU, SCREEN_PAUSE, SCREEN_PLAY,
-  createWorld, startMatch, stepWorld,
+  SCREEN_CUP, SCREEN_FULLTIME, SCREEN_GOAL, SCREEN_MENU, SCREEN_MODES,
+  SCREEN_PAUSE, SCREEN_PLAY,
+  createWorld, openReplay, startMatch, stepWorld,
 } from './match.js';
 import { drawBackdrop, drawGoal, drawPitch } from './render-pitch.js';
 import { drawCrowd } from './crowd.js';
@@ -18,6 +19,16 @@ import { drawGoalCelebration } from './celebration.js';
 import { drawMenu } from './screens-menu.js';
 import { drawPause } from './screens-pause.js';
 import { drawFullTime } from './screens-fulltime.js';
+import { drawModeSelect } from './screens-modes.js';
+import { drawCupScreen } from './screens-cup.js';
+import { drawWeather } from './render-weather.js';
+import { drawReplayScene } from './render-replay.js';
+import { drawPassLane } from './pass-lanes.js';
+import { drawAftertouchTrail } from './aftertouch-trail.js';
+import { MODES } from './modes.js';
+import { nextStadiumId, stadiumById } from './stadiums.js';
+import { createWeather } from './weather.js';
+import { nextFormationId } from './formations.js';
 import { stageShot } from './shots.js';
 
 const canvas = document.getElementById('game');
@@ -61,6 +72,12 @@ const shotName = params.get('shot');
 /** Draw one frame of the world, whatever screen it is on. */
 function render() {
   ctx.clearRect(0, 0, VIEW.width, VIEW.height);
+  // A replay replaces the live scene entirely: the snapshot, not the present.
+  if (world.replay.playing) {
+    drawReplayScene(ctx, world);
+    statusLine.textContent = 'Bromo Derby: tayangan ulang gol.';
+    return;
+  }
   drawBackdrop(ctx, world);
   drawCrowd(ctx, world);
   drawPitch(ctx);
@@ -69,8 +86,11 @@ function render() {
   drawPlayers(ctx, world);
   drawBall(ctx, world);
   drawCurveArc(ctx, world);
+  drawAftertouchTrail(ctx, world);
   drawAimLine(ctx, world, input.mouse);
+  drawPassLane(ctx, world);
   drawParticles(ctx, world.particles);
+  drawWeather(ctx, world);
   drawScoreboard(ctx, world);
   drawCommentary(ctx, world);
 
@@ -84,6 +104,10 @@ function render() {
     drawCentreMessage(ctx, world);
   } else if (world.screen === SCREEN_MENU) {
     drawMenu(ctx, world);
+  } else if (world.screen === SCREEN_MODES) {
+    drawModeSelect(ctx, world);
+  } else if (world.screen === SCREEN_CUP) {
+    drawCupScreen(ctx, world);
   } else if (world.screen === SCREEN_PAUSE) {
     drawStaminaBar(ctx, world);
     drawPause(ctx, world);
@@ -101,16 +125,69 @@ if (shotName) {
   document.title = `SHOT-OK:${shotName}`;
 } else {
   // ---- the live game: fixed-step loop with keyboard shortcuts. ----
+  // Deep links (?mode=cup&stadium=kawah-night) start a match at once, so a
+  // mode can be opened and tested without pressing keys.
+  const modeParam = params.get('mode');
+  if (modeParam) {
+    startMatch(world, { mode: modeParam, stadiumId: params.get('stadium') || undefined });
+  }
   window.addEventListener('keydown', (event) => {
     ensureAudio();
     if (event.code === 'KeyM') {
       const muted = toggleMute();
       statusLine.textContent = muted ? 'Suara dimatikan.' : 'Suara dinyalakan.';
     }
+    // R replays the goal just scored, or returns from the replay to the game.
+    if (event.code === 'KeyR') {
+      if (world.replay.playing) {
+        world.replay.playing = false;
+        playClick();
+      } else if (world.screen === SCREEN_GOAL) {
+        if (openReplay(world)) playClick();
+      }
+    }
+    if (world.screen === SCREEN_MODES) {
+      if (event.code === 'ArrowUp') {
+        world.menuModeIndex = (world.menuModeIndex + MODES.length - 1) % MODES.length;
+        playClick();
+      } else if (event.code === 'ArrowDown') {
+        world.menuModeIndex = (world.menuModeIndex + 1) % MODES.length;
+        playClick();
+      } else if (event.code === 'KeyS') {
+        world.stadium = stadiumById(nextStadiumId(world.stadium.id));
+        world.weather = createWeather(world.stadium);
+        playClick();
+      } else if (event.code === 'KeyF') {
+        world.formationId = nextFormationId(world.formationId);
+        playClick();
+      } else if (event.code === 'Digit1' || event.code === 'Digit2' || event.code === 'Digit3') {
+        world.menuModeIndex = Number(event.code.slice(-1)) - 1;
+        playClick();
+        startMatch(world, { mode: MODES[world.menuModeIndex].id });
+      } else if (event.code === 'Backspace') {
+        world.screen = SCREEN_MENU;
+        playClick();
+      }
+    }
     if (event.code === 'Enter') {
-      if (world.screen === SCREEN_MENU || world.screen === SCREEN_FULLTIME) {
+      if (world.screen === SCREEN_MENU) {
+        playClick();
+        world.screen = SCREEN_MODES;
+      } else if (world.screen === SCREEN_MODES) {
+        playClick();
+        startMatch(world, { mode: MODES[world.menuModeIndex].id });
+      } else if (world.screen === SCREEN_FULLTIME) {
         playClick();
         startMatch(world);
+      } else if (world.screen === SCREEN_CUP) {
+        playClick();
+        if (world.cup.champion || world.cup.out) {
+          world.cup = null;
+          world.mode = 'quick';
+          world.screen = SCREEN_MENU;
+        } else {
+          startMatch(world, { mode: 'cup' });
+        }
       } else if (world.screen === SCREEN_PAUSE) {
         world.screen = SCREEN_PLAY;
       }

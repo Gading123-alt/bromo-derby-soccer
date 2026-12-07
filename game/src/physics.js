@@ -28,8 +28,11 @@ export function stepPlayer(player, dt) {
 /**
  * Move the ball one step. Returns 'goal-left' | 'goal-right' | 'touch' | 'bounce' | null.
  * The ball only crosses the goal line inside the mouth and below the crossbar.
+ * `groundFriction` is the keep factor while the ball rolls (a rainy stadium
+ * passes a slicker one, so the ball slides further); it defaults to the
+ * dry-pitch value.
  */
-export function stepBall(ball, dt) {
+export function stepBall(ball, dt, groundFriction = BALL.friction) {
   if (ball.owner) return null;
   ball.x += ball.vx * dt;
   ball.y += ball.vy * dt;
@@ -47,7 +50,7 @@ export function stepBall(ball, dt) {
       }
     }
   }
-  const drag = ball.z > 0 ? BALL.airDrag : BALL.friction;
+  const drag = ball.z > 0 ? BALL.airDrag : groundFriction;
   const keep = Math.pow(drag, dt * 60);
   ball.vx *= keep;
   ball.vy *= keep;

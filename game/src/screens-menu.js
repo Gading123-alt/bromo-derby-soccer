@@ -2,6 +2,7 @@
 // two teams, and every control a new player needs before kick-off.
 import { PITCH, TEAMS, VIEW } from './config.js';
 import { roundRect } from './hud.js';
+import { seasonSummary } from './season-stats.js';
 
 /** Draw the menu over the live pitch backdrop. */
 export function drawMenu(ctx, world) {
@@ -66,21 +67,30 @@ export function drawMenu(ctx, world) {
     'WASD / Panah — gerak      Shift — sprint',
     'Tahan Space / klik mouse — isi power tembakan, lepas untuk menembak',
     'Arahkan mouse saat bola melayang — AFTERTOUCH membengkokkan bola',
-    'Z / C — oper      P — jeda      M — suara',
+    'Z / C — oper      Q — step-over      E — roulette      V — chip shot      R — tayangan ulang gol',
+    'P — jeda      M — suara',
   ];
   controls.forEach((line, i) => {
-    ctx.fillText(line, VIEW.width / 2, 440 + i * 26);
+    ctx.fillText(line, VIEW.width / 2, 432 + i * 24);
   });
+
+  // The season record, when the player has one.
+  const season = seasonSummary(world.season);
+  if (season) {
+    ctx.font = 'bold 16px system-ui, sans-serif';
+    ctx.fillStyle = '#ffd23e';
+    ctx.fillText(season, VIEW.width / 2, 566);
+  }
 
   // The pulsing call to action.
   const pulse = 0.65 + Math.sin(world.time * 4) * 0.35;
   ctx.globalAlpha = pulse;
   ctx.font = '900 28px system-ui, sans-serif';
   ctx.fillStyle = '#ffd23e';
-  ctx.fillText('TEKAN ENTER UNTUK KICK-OFF', VIEW.width / 2, 590);
+  ctx.fillText('TEKAN ENTER — PILIH MODE', VIEW.width / 2, 606);
   ctx.globalAlpha = 1;
   ctx.font = '14px system-ui, sans-serif';
   ctx.fillStyle = 'rgba(255,255,255,0.7)';
-  ctx.fillText('Pertandingan 90 detik — siapa yang mencetak gol terbanyak, dia juaranya.', VIEW.width / 2, 628);
+  ctx.fillText('Quick Match · Derby Cup · Free-Kick Challenge — tiga cara bermain, satu mekanik andalan.', VIEW.width / 2, 640);
   ctx.restore();
 }
