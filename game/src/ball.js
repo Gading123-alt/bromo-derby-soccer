@@ -85,6 +85,14 @@ export function applyAftertouch(ball, dt) {
   const dirY = ball.vy / speed;
   const toTargetX = ball.curveX - ball.x;
   const toTargetY = ball.curveY - ball.y;
+  // Once the ball has flown past its target, the bend is spent: without this
+  // a corner shot that crosses the line inside the posts keeps bending out
+  // of the mouth before it reaches the net and bounces away as a miss.
+  const along = toTargetX * dirX + toTargetY * dirY;
+  if (along < 0) {
+    ball.curving = false;
+    return;
+  }
   const side = toTargetX * -dirY + toTargetY * dirX; // signed lateral offset
   const bend = clamp(side / 220, -1, 1) * SHOT.curvePerSecond;
   ball.vx += -dirY * bend * dt;

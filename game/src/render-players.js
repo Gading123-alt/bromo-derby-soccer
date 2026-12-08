@@ -90,5 +90,19 @@ export function drawPlayer(ctx, player, world) {
     ctx.arc(Math.cos(player.facing) * 14 + 5, -bob + Math.sin(player.facing) * 14, 3.5, 0, Math.PI * 2);
     ctx.fill();
   }
+
+  // The name label: the surname under the boots, so a screenshot shows
+  // named footballers, not anonymous dots (v3 — the league's 24 players).
+  if (player.name) {
+    const surname = player.name.split(' ').slice(-1)[0].toUpperCase();
+    ctx.font = 'bold 10.5px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(6, 10, 16, 0.75)';
+    ctx.strokeText(surname, 0, PLAYER.radius + 4);
+    ctx.fillStyle = player.isActive ? '#ffd23e' : 'rgba(255,255,255,0.92)';
+    ctx.fillText(surname, 0, PLAYER.radius + 4);
+  }
   ctx.restore();
 }

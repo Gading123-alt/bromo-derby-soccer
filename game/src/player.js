@@ -1,6 +1,7 @@
 // Bromo Derby — a player: position, velocity, facing, stamina and the kick
 // cooldown that keeps one boot from machine-gunning the ball.
 import { PLAYER, TEAMS, kickoffSpots } from './config.js';
+import { clubAt, rosterEntry } from './clubs.js';
 
 let nextId = 0;
 
@@ -11,11 +12,19 @@ export function makePlayer(teamId, spotIndex) {
   const team = TEAMS[teamId];
   const id = nextId;
   nextId += 1;
+  // The squad opens as Lava FC vs Kawah FC; applyClubs (match.js) re-names
+  // and re-rates everyone when the player picks different clubs.
+  const entry = rosterEntry(clubAt(teamId), spotIndex);
   return {
     id,
     team: teamId,
     role: spot.role,
     number: spot.number,
+    name: entry.name,
+    pace: entry.pace,
+    power: entry.power,
+    curve: entry.curve,
+    keeperRating: entry.keeper || 70,
     x: spot.x, y: spot.y,
     vx: 0, vy: 0,
     facing: team.attackSign > 0 ? 0 : Math.PI,

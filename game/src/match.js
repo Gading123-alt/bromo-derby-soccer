@@ -20,11 +20,14 @@ import { stadiumById } from './stadiums.js';
 import { createWeather, updateWeather, weatherBallFriction } from './weather.js';
 import { advanceCup, createCup, cupMatchSetup, cupRoundLabel } from './tournament.js';
 import { createFreeKick, setupFreeKickAttempt, stepFreeKick } from './setpiece.js';
+import { createShootout, setupShootoutKick, stepShootout } from './shootout.js';
+import { clubAt, rosterEntry } from './clubs.js';
+import { difficultyAt } from './difficulty.js';
 import { applyChipShot, armChipShot, trySkillMove, updateSkillTimers } from './skillmoves.js';
 import { createReplay, recordReplayFrame, startReplay, stepReplay } from './replay.js';
 import { applyFormation } from './formations.js';
 import { loadSeasonStats, recordSeasonResult } from './season-stats.js';
-import { CUP_LINES, GOAL_LINES, RAIN_LINES, pickLine } from './commentary-lines.js';
+import { CUP_LINES, DUSK_LINES, GOAL_LINES, RAIN_LINES, pickLine } from './commentary-lines.js';
 import { playChant } from './chants.js';
 
 export const SCREEN_MENU = 'menu';
@@ -64,8 +67,14 @@ export function createWorld(seed = 20261207) {
     winner: -1,
     kickoffTeam: 0,
     // Polish (v2): modes, stadiums, cup, free kicks, replay, season.
-    mode: 'quick', // 'quick' | 'cup' | 'freekick'
+    mode: 'quick', // 'quick' | 'cup' | 'freekick' | 'shootout'
     menuModeIndex: 0, // the mode highlighted on the mode-select screen
+    // Depth (v3): the league's clubs, the difficulty level, the shootout.
+    clubHome: 0, // index into clubs.js CLUBS for the user's slot
+    clubAway: 1, // index into clubs.js CLUBS for the visitors' slot
+    difficultyIndex: 1, // 0 Santai, 1 Derby, 2 Legenda (difficulty.js)
+    shootout: null, // the shootout state, only in shootout mode
+    lastShooter: null, // who struck the ball last, for named commentary
     stadium: stadiumById('bromo-day'),
     weather: createWeather(stadiumById('bromo-day')),
     formationId: '2-1',
@@ -89,6 +98,34 @@ export function createWorld(seed = 20261207) {
 }
 
 /**
+ * Copy the world's two chosen clubs into the TEAMS slots and re-name and
+ * re-rate both squads, so the scoreboard, the chants, the commentary and the
+ * name labels over the players all speak the clubs that are actually playing.
+ */
+export function applyClubs(world) {
+  for (let slot = 0; slot < 2; slot += 1) {
+    const club = clubAt(slot === 0 ? world.clubHome : world.clubAway);
+    const target = TEAMS[slot];
+    target.name = club.name;
+    target.short = club.short;
+    target.colour = club.colour;
+    target.dark = club.dark;
+    target.trim = club.trim;
+    target.chant = club.chant;
+    for (const player of world.players) {
+      if (player.team !== slot) continue;
+      const slotIndex = player.role === 'gk' ? 2 : player.number === 9 ? 0 : 1;
+      const entry = rosterEntry(club, slotIndex);
+      player.name = entry.name;
+      player.pace = entry.pace;
+      player.power = entry.power;
+      player.curve = entry.curve;
+      player.keeperRating = entry.keeper || 70;
+    }
+  }
+}
+
+/**
  * Start a fresh match in the chosen mode. `options` may name the mode, the
  * stadium and the formation (from the mode-select screen); without them the
  * world keeps whatever it already holds. A cup match takes its setup — the
@@ -97,6 +134,11 @@ export function createWorld(seed = 20261207) {
 export function startMatch(world, options = {}) {
   const mode = options.mode || world.mode || 'quick';
   world.mode = mode;
+  if (Number.isInteger(options.clubHome)) world.clubHome = options.clubHome;
+  if (Number.isInteger(options.clubAway)) world.clubAway = options.clubAway;
+  if (Number.isInteger(options.difficultyIndex)) world.difficultyIndex = options.difficultyIndex;
+  applyClubs(world);
+  world.lastShooter = null;
   if (options.stadiumId) world.stadium = stadiumById(options.stadiumId);
   if (options.formationId) world.formationId = options.formationId;
   world.weather = createWeather(world.stadium);
@@ -137,6 +179,16 @@ export function startMatch(world, options = {}) {
     return;
   }
 
+  if (mode === 'shootout') {
+    // The shootout sets its own scene: a penalty spot, a keeper, five kicks.
+    world.shootout = createShootout();
+    setupShootoutKick(world);
+    playWhistle('single');
+    addCommentary(world, `Adu penalti! ${TEAMS[0].name} melawan ${TEAMS[1].name} — lima tendangan, lalu sudden death.`);
+    showMessage(world, 'PENALTY SHOOTOUT', '#ffd23e', 1.6);
+    return;
+  }
+
   world.ball = makeBall();
   world.ball.owner = fieldPlayers(world.players, 0)[0];
   attachBallToOwner(world.ball, world.ball.owner);
@@ -144,13 +196,14 @@ export function startMatch(world, options = {}) {
   setActivePlayer(world.players, world.active);
   playWhistle('single');
   if (mode === 'cup') {
-    addCommentary(world, `${cupRoundLabel(world.cup)} Derby Cup! Lava FC memulai pertandingan.`);
+    addCommentary(world, `${cupRoundLabel(world.cup)} Derby Cup! ${TEAMS[0].name} memulai pertandingan.`);
     showMessage(world, `${cupRoundLabel(world.cup)}!`, '#ffd23e', 1.4);
   } else {
-    addCommentary(world, 'Kick-off! Lava FC memulai pertandingan.');
+    addCommentary(world, `Kick-off! ${TEAMS[0].name} melawan ${TEAMS[1].name}.`);
     showMessage(world, 'KICK-OFF!', '#ffd23e', 1.4);
   }
   if (world.stadium.rain) addCommentary(world, pickLine(world.random, RAIN_LINES));
+  if (world.stadium.dusk) addCommentary(world, pickLine(world.random, DUSK_LINES));
 }
 
 /** Put the ball back at the centre after a goal; the conceding team kicks off. */
@@ -189,7 +242,12 @@ export function onGoal(world, teamId) {
   playChant(teamId);
   playWhistle('double');
   showMessage(world, 'GOOOL!', TEAMS[teamId].colour, GOAL_PAUSE_SECONDS);
-  addCommentary(world, pickLine(world.random, GOAL_LINES));
+  // Name the scorer when we know whose boot it came off.
+  if (world.lastShooter && world.lastShooter.team === teamId && world.lastShooter.name) {
+    addCommentary(world, `GOOOL! ${world.lastShooter.name} mencetak gol untuk ${TEAMS[teamId].name}!`);
+  } else {
+    addCommentary(world, pickLine(world.random, GOAL_LINES));
+  }
 }
 
 /** The full-time whistle: decide the winner and open the final screen. */
@@ -200,8 +258,9 @@ export function endMatch(world) {
   playCheer();
   addCommentary(world, world.winner === -1 ? 'Pertandingan berakhir imbang!' : `${TEAMS[world.winner].name} memenangkan Bromo Derby!`);
 
-  // The season record counts quick matches and cup rounds, never free kicks.
-  if (world.mode !== 'freekick') {
+  // The season record counts quick matches and cup rounds, never the
+  // set-piece challenges (free kicks or the shootout).
+  if (world.mode !== 'freekick' && world.mode !== 'shootout') {
     const result = world.winner === -1 ? 'draw' : world.winner === 0 ? 'win' : 'loss';
     recordSeasonResult(world.season, result, world.score[0], world.score[1]);
   }
@@ -215,7 +274,7 @@ export function endMatch(world) {
     } else if (outcome === 'champion') {
       world.screen = SCREEN_CUP;
       playChant(0);
-      addCommentary(world, 'LAVA FC JUARA DERBY CUP!');
+      addCommentary(world, `${TEAMS[0].name} JUARA DERBY CUP!`);
     }
   }
 }
@@ -284,6 +343,12 @@ export function stepWorld(world, input, dt) {
     return;
   }
 
+  // The penalty shootout runs its own step too (turns, not a clock).
+  if (world.mode === 'shootout') {
+    if (stepShootout(world, input, dt) === 'finished') endMatch(world);
+    return;
+  }
+
   // SCREEN_PLAY
   world.clock -= dt;
   if (world.clock <= 0) {
@@ -326,6 +391,7 @@ export function stepWorld(world, input, dt) {
       if (input.shootingReleased() || world.charge >= 1) {
         const power = Math.max(0.15, world.charge);
         shootBall(ball, ball.x, ball.y, input.mouse.x, input.mouse.y, power, { x: input.mouse.x, y: input.mouse.y });
+        world.lastShooter = active;
         if (world.chipArmed) {
           applyChipShot(ball);
           showMessage(world, 'CHIP SHOT!', '#7fe3ff', 1.0);
@@ -361,11 +427,21 @@ export function stepWorld(world, input, dt) {
   if (active.kickCooldown > 0) active.kickCooldown -= dt;
 
   // --- everyone else thinks, then everyone moves.
+  const difficulty = difficultyAt(world.difficultyIndex);
   for (const player of world.players) {
     if (player === active) continue;
     let velocity;
-    if (player.role === 'gk') velocity = decideGoalkeeper(player, world, dt);
-    else velocity = decideFieldPlayer(player, world, dt);
+    if (player.role === 'gk') {
+      // Difficulty and the keeper's own rating bend how fast he can react.
+      velocity = decideGoalkeeper(player, world, dt);
+      const keeperScale = difficulty.keeperSpeed * ((player.keeperRating || 85) / 85);
+      velocity = { x: velocity.x * keeperScale, y: velocity.y * keeperScale };
+    } else {
+      // Difficulty and the player's pace rating bend how fast he moves.
+      velocity = decideFieldPlayer(player, world, dt);
+      const paceScale = difficulty.aiSpeed * ((player.pace || 85) / 85);
+      velocity = { x: velocity.x * paceScale, y: velocity.y * paceScale };
+    }
     // The cup final's Kawah FC plays faster (see cupMatchSetup).
     const boost = player.team === 1 ? 1 + world.cupBoost : 1;
     player.vx = velocity.x * boost;

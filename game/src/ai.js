@@ -6,6 +6,7 @@ import { keeperMove } from './goalkeeper.js';
 import { nearestFieldPlayer } from './team.js';
 import { supportSpot } from './tactics.js';
 import { passBall, shootBall } from './ball.js';
+import { difficultyAt } from './difficulty.js';
 
 const SHOOT_RANGE = 380;
 const PASS_RANGE = 320;
@@ -40,10 +41,13 @@ export function decideFieldPlayer(player, world, dt) {
     const presser = nearestFieldPlayer(players, 1 - myTeam, ball);
     const pressed = presser && distance(presser.x, presser.y, ball.x, ball.y) < 70;
     if (distToGoal < SHOOT_RANGE && player.kickCooldown <= 0 && random() < 0.8) {
-      const aimY = goalY + (random() - 0.5) * 110;
+      // The difficulty level widens or narrows the AI's aim spread.
+      const spread = difficultyAt(world.difficultyIndex ?? 1).aiAimSpread;
+      const aimY = goalY + (random() - 0.5) * 110 * spread;
       const power = clamp(1 - distToGoal / 620, 0.55, 0.95);
-      const curve = { x: goalX, y: aimY + (random() - 0.5) * 160 };
+      const curve = { x: goalX, y: aimY + (random() - 0.5) * 160 * spread };
       shootBall(ball, ball.x, ball.y, goalX, aimY, power, curve);
+      world.lastShooter = player;
       player.kickCooldown = 0.8;
       world.onShot(myTeam, power);
       return { x: 0, y: 0 };

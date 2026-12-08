@@ -1,6 +1,7 @@
-// Bromo Derby — deterministic screenshot scenes behind ?shot=cover|play|goal|end.
-// Each scene sets the world to one exact, repeatable moment (fixed seed, fixed
-// positions) so the same URL always renders the same frame.
+// Bromo Derby — deterministic screenshot scenes behind
+// ?shot=cover|play|goal|shootout|end. Each scene sets the world to one exact,
+// repeatable moment (fixed seed, fixed positions) so the same URL always
+// renders the same frame.
 import { GOAL, PITCH, TEAMS } from './config.js';
 import { makeBall } from './ball.js';
 import { fieldPlayers, goalkeeperOf, resetSquad } from './player.js';
@@ -8,6 +9,9 @@ import { setActivePlayer } from './team.js';
 import { addCommentary } from './commentary.js';
 import { advanceParticles, spawnGoalBurst } from './particles.js';
 import { SCREEN_FULLTIME, SCREEN_GOAL, SCREEN_PLAY, showMessage } from './match.js';
+import { stadiumById } from './stadiums.js';
+import { createWeather } from './weather.js';
+import { createShootout, setupShootoutKick } from './shootout.js';
 
 /** Place a player exactly where the scene needs them. */
 function place(player, x, y, facing) {
@@ -32,6 +36,7 @@ export function stageShot(name, world) {
   if (name === 'cover') return stageCover(world);
   if (name === 'play') return stagePlay(world);
   if (name === 'goal') return stageGoal(world);
+  if (name === 'shootout') return stageShootout(world);
   if (name === 'end') return stageEnd(world);
   return stageCover(world);
 }
@@ -39,9 +44,12 @@ export function stageShot(name, world) {
 /**
  * The cover: a Lava striker has just released a bending aftertouch shot at the
  * Kawah goal — the ball curves through the air, the keeper dives, the crowd
- * rises. Score 1-0, clock running.
+ * rises. Score 1-0, clock running. v3 moves the cover to Kawah Night: rain,
+ * floodlights and spray make it the richest frame the game can stage.
  */
 function stageCover(world) {
+  world.stadium = stadiumById('kawah-night');
+  world.weather = createWeather(world.stadium);
   world.screen = SCREEN_PLAY;
   world.score = [1, 0];
   world.clock = 47.3;
@@ -71,13 +79,17 @@ function stageCover(world) {
   ball.curveX = 1196;
   ball.curveY = 296;
   ball.trail = [
-    { x: 872, y: 402, z: 2 }, { x: 898, y: 396, z: 10 }, { x: 922, y: 390, z: 18 },
+    { x: 872, y: 402, z: 2 }, { x: 886, y: 399, z: 6 }, { x: 898, y: 396, z: 10 },
+    { x: 910, y: 393, z: 14 }, { x: 922, y: 390, z: 18 }, { x: 934, y: 386, z: 22 },
     { x: 946, y: 382, z: 26 }, { x: 962, y: 377, z: 31 },
   ];
   world.ball = ball;
   world.active = lava[0];
   setActivePlayer(world.players, lava[0]);
-  world.crowdExcite = 0.65;
+  world.crowdExcite = 0.85;
+  // A breath of spray where the boot met the wet ball.
+  spawnGoalBurst(world.particles, 884, 398, TEAMS[0].trim);
+  advanceParticles(world.particles, 0.18);
   world.mouse = { x: 1196, y: 296 };
   showMessage(world, 'AFTERTOUCH CURVE SHOT!', '#ffd23e', 99);
   addCommentary(world, 'Tembakan melengkung! Kiper Kawah FC terbang menyelamatkan gawang!');
@@ -149,10 +161,58 @@ function stageGoal(world) {
   world.crowdExcite = 1;
   world.mouse = { x: 1204, y: 330 };
   spawnGoalBurst(world.particles, 1180, 330, TEAMS[0].colour);
+  spawnGoalBurst(world.particles, 1120, 280, TEAMS[0].trim);
   advanceParticles(world.particles, 0.5); // scatter the burst into mid-flight
   showMessage(world, 'GOOOL!', TEAMS[0].colour, 99);
   addCommentary(world, 'GOOOL! Lava FC mencetak gol! Skor 1-0.');
   return SCREEN_GOAL;
+}
+
+/**
+ * The shootout scene (v3): the fifth and deciding penalty. Three kicks apiece
+ * are in, the score is 3-3, and the last Lava kick is already bending toward
+ * the top corner while the Kawah keeper hangs in the air a fingertip away.
+ */
+function stageShootout(world) {
+  world.mode = 'shootout';
+  world.shootout = createShootout();
+  world.shootout.round = 5;
+  world.shootout.history = [
+    ['goal', 'goal', 'miss', 'goal'],
+    ['goal', 'miss', 'goal', 'goal'],
+  ];
+  world.score = [3, 3];
+  setupShootoutKick(world);
+  const so = world.shootout;
+  so.phase = 'flying';
+
+  const kawahGk = goalkeeperOf(world.players, 1);
+  kawahGk.x = 1158;
+  kawahGk.y = 322;
+  kawahGk.diveTimer = 0.3;
+  kawahGk.diveX = -0.3;
+  kawahGk.diveY = -0.88;
+
+  const ball = makeBall();
+  ball.x = 1108;
+  ball.y = 326;
+  ball.z = 27;
+  ball.vx = 780;
+  ball.vy = -118;
+  ball.vz = 30;
+  ball.curving = true;
+  ball.curveX = 1204;
+  ball.curveY = 282;
+  ball.trail = [
+    { x: 1020, y: 360, z: 2 }, { x: 1042, y: 354, z: 9 }, { x: 1064, y: 347, z: 16 },
+    { x: 1086, y: 338, z: 22 }, { x: 1098, y: 331, z: 25 },
+  ];
+  world.ball = ball;
+  world.crowdExcite = 0.9;
+  world.mouse = { x: 1204, y: 282 };
+  showMessage(world, 'PENALTI PENENTU!', '#ffd23e', 99);
+  addCommentary(world, 'Tendangan penentu — seluruh stadion menahan napas!');
+  return SCREEN_PLAY;
 }
 
 /** The final whistle: full-time screen, Lava FC wins 2-1. */

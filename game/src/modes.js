@@ -1,7 +1,9 @@
-// Bromo Derby — game modes: three ways to play, each with its own stakes.
+// Bromo Derby — game modes: four ways to play, each with its own stakes.
 // Quick Match is the classic 90-second derby; Derby Cup is a two-round
 // knockout (semifinal, then a rainy night final); Free-Kick Challenge is a
-// five-attempt set-piece shootout against a wall and a keeper.
+// five-attempt set-piece shootout against a wall and a keeper; Penalty
+// Shootout is five kicks each way — bend yours past the keeper, then guard
+// your own goal with the mouse.
 export const MODES = [
   {
     id: 'quick',
@@ -20,6 +22,12 @@ export const MODES = [
     name: 'FREE-KICK CHALLENGE',
     tagline: '5 tendangan bebas · kejar poin',
     hint: 'Tembak melewati pagar betis: sudut atas 15 poin, sudut bawah 10 poin.',
+  },
+  {
+    id: 'shootout',
+    name: 'PENALTY SHOOTOUT',
+    tagline: '5 penalti · adu mental vs kiper',
+    hint: 'Bergantian menembak dan menjaga: bengkokkan penaltimu melewati kiper, lalu tepis tendangan lawan dengan mouse.',
   },
 ];
 
